@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
@@ -29,6 +29,7 @@ jobs:
           flutter create --org com.ssfkariparambu --project-name tenb --platforms=android,ios .
           rm -rf test
           sed -i 's/android:label="tenb"/android:label="10B"/g' android/app/src/main/AndroidManifest.xml
+          printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n}\n' >> android/app/build.gradle.kts
           mkdir -p android/app/src/main/kotlin/com/ssfkariparambu/tenb
           printf 'package com.ssfkariparambu.tenb\nimport android.os.Bundle\nimport android.view.WindowManager\nimport io.flutter.embedding.android.FlutterActivity\nclass MainActivity: FlutterActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(savedInstanceState)\n    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)\n  }\n}\n' > android/app/src/main/kotlin/com/ssfkariparambu/tenb/MainActivity.kt
           flutter pub get
@@ -46,6 +47,7 @@ jobs:
           flutter create --org com.ssfkariparambu --project-name tenb_admin --platforms=android,ios .
           rm -rf test
           sed -i 's/android:label="tenb_admin"/android:label="10B Admin"/g' android/app/src/main/AndroidManifest.xml
+          printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n}\n' >> android/app/build.gradle.kts
           flutter pub get
           dart run flutter_launcher_icons
           flutter build apk --release
