@@ -1,0 +1,142 @@
+name: Build 10B User & Admin Apps (Android + iOS)
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-both:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Build & Sign User App APK (App Name 10B + Screenshot Block)
+        working-directory: user_app
+        run: |
+          rm -rf test pubspec.lock android ios
+          flutter create --org com.ssfkariparambu --project-name tenb --platforms=android,ios .
+          rm -rf test
+          sed -i 's/android:label="tenb"/android:label="10B"/g' android/app/src/main/AndroidManifest.xml
+          mkdir -p android/app/src/main/kotlin/com/ssfkariparambu/tenb
+          printf 'package com.ssfkariparambu.tenb\nimport android.os.Bundle\nimport android.view.WindowManager\nimport io.flutter.embedding.android.FlutterActivity\nclass MainActivity: FlutterActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(savedInstanceState)\n    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)\n  }\n}\n' > android/app/src/main/kotlin/com/ssfkariparambu/tenb/MainActivity.kt
+          flutter pub get
+          dart run flutter_launcher_icons
+          flutter build apk --release
+          keytool -genkeypair -v -keystore release.jks -storepass android123 -keypass android123 -alias appkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=10BUser, OU=App, O=SSF, L=Kerala, S=Kerala, C=IN"
+          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+          $BUILD_TOOLS/zipalign -p -f 4 build/app/outputs/flutter-apk/app-release.apk aligned.apk
+          $BUILD_TOOLS/apksigner sign --ks release.jks --ks-pass pass:android123 --ks-key-alias appkey --key-pass pass:android123 --out ../10B-User-App.apk aligned.apk
+
+      - name: Build & Sign Admin App APK (App Name 10B Admin)
+        working-directory: admin_app
+        run: |
+          rm -rf test pubspec.lock android ios
+          flutter create --org com.ssfkariparambu --project-name tenb_admin --platforms=android,ios .
+          rm -rf test
+          sed -i 's/android:label="tenb_admin"/android:label="10B Admin"/g' android/app/src/main/AndroidManifest.xml
+          flutter pub get
+          dart run flutter_launcher_icons
+          flutter build apk --release
+          keytool -genkeypair -v -keystore release.jks -storepass android123 -keypass android123 -alias appkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=10BAdmin, OU=App, O=SSF, L=Kerala, S=Kerala, C=IN"
+          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+          $BUILD_TOOLS/zipalign -p -f 4 build/app/outputs/flutter-apk/app-release.apk aligned.apk
+          $BUILD_TOOLS/apksigner sign --ks release.jks --ks-pass pass:android123 --ks-key-alias appkey --key-pass pass:android123 --out ../10B-Admin-App.apk aligned.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apks
+          path: |
+            10B-User-App.apk
+            10B-Admin-App.apk
+
+  build-ios-both:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Build User App iOS IPA (App Name 10B)
+        working-directory: user_app
+        run: |
+          flutter config --enable-swift-package-manager
+          rm -rf test pubspec.lock android ios
+          flutter create --org com.ssfkariparambu --project-name tenb --platforms=android,ios .
+          rm -rf test
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 10B" ios/Runner/Info.plist || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 10B" ios/Runner/Info.plist
+          flutter pub get
+          dart run flutter_launcher_icons
+          flutter build ios --release --no-codesign
+          mkdir -p Payload && cp -r build/ios/iphoneos/Runner.app Payload/ && zip -r ../10B-User-App-iOS.ipa Payload
+
+      - name: Build Admin App iOS IPA (App Name 10B Admin)
+        working-directory: admin_app
+        run: |
+          flutter config --enable-swift-package-manager
+          rm -rf test pubspec.lock android ios
+          flutter create --org com.ssfkariparambu --project-name tenb_admin --platforms=android,ios .
+          rm -rf test
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 10B Admin" ios/Runner/Info.plist || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 10B Admin" ios/Runner/Info.plist
+          flutter pub get
+          dart run flutter_launcher_icons
+          flutter build ios --release --no-codesign
+          mkdir -p Payload && cp -r build/ios/iphoneos/Runner.app Payload/ && zip -r ../10B-Admin-App-iOS.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipas
+          path: |
+            10B-User-App-iOS.ipa
+            10B-Admin-App-iOS.ipa
+
+  publish-release:
+    needs: [build-android-both, build-ios-both]
+    if: always() && (needs.build-android-both.result == 'success' || needs.build-ios-both.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: android-apks
+          path: release-files
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: ios-ipas
+          path: release-files
+
+      - name: Clean All Old Releases & Tags
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for tag in $(gh release list -R ${{ github.repository }} --json tagName -q '.[].tagName'); do
+            gh release delete "$tag" --yes --cleanup-tag -R ${{ github.repository }} || true
+          done
+
+      - name: Upload to High-Speed Mirror & Generate Notes
+        run: |
+          USER_APK_URL=$(curl -s -F "reqtype=fileupload" -F "fileToUpload=@release-files/10B-User-App.apk" https://catbox.moe/user/api.php || echo "")
+          ADMIN_APK_URL=$(curl -s -F "reqtype=fileupload" -F "fileToUpload=@release-files/10B-Admin-App.apk" https://catbox.moe/user/api.php || echo "")
+          printf "### Direct Fast Mobile Download Links\n* **User App (Android APK):** [Download User App APK](%s)\n* **Admin App (Android APK):** [Download Admin App APK](%s)\n" "$USER_APK_URL" "$ADMIN_APK_URL" > release_notes.md
+
+      - name: Publish Latest Release Only
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: "10B Batch Release (Latest Build)"
+          body_path: release_notes.md
+          files: release-files/*
